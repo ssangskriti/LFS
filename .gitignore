@@ -3,7 +3,9 @@ scripts/roster.txt
 lfstest.log
 __pycache__
 maco
- 
+
+README.md 
+
 .DS_Store 
 results/*.img
  
