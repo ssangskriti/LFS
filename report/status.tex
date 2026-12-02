@@ -1,0 +1,109 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=*}
+\graphicspath{{../results/}}
+ 
+\input{../results/small_numbers.tex}
+
+\title{Adding an LRU Cache to LFS}
+\author{Sristy Sangskriti}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2em}
+
+\section{Summary}
+
+The LFS design assumes that a cache absorbs most reads~\cite{lfs}. Class LFS has no cache. 
+The goal is to find how many reads a cache saves, and how much that depends on the access pattern. 
+Addressing the feedback, a second policy 2Q, that is built to resist scans, has been tested.
+
+The cache holds 25\% of the data. $H_1$ has three parts. 
+On a skewed workload, LRU cuts log-file reads by at least half. 
+On a looping scan, LRU's data-block hit rate stays under 5\%. 
+On a mixed workload, 2Q beats LRU by at least 5 points on the skewed reads. 
+$H_0$ is that at least one of these fails.
+
+\section{Implementation Status}
+
+All changes are in the repository, \url{https://github.com/ssangskriti/LFS}. The setup and run steps are in \url{https://github.com/ssangskriti/LFS/blob/main/experiments/README.md}.
+\begin{itemize}
+  \item \textbf{\texttt{src/lfs-py.py}} Two cache classes are added, \texttt{LRUCache} and \texttt{TwoQCache}. 
+  Both are keyed by log offset and sized in bytes. 
+  \texttt{LFS\_Log} now takes two optional arguments, \texttt{cache\_bytes} and 
+  \texttt{policy}. By default the cache is off, so the baseline is the original code. 
+  A new helper, \texttt{\_read\_log}, handles 13 of the 14 log reads. 
+  Only the checkpoint read stays direct. The helper counts lookups and hits for each kind of object, and counts reads that reach the file. It only caches complete objects inside the log. It also gives each caller a fresh copy, so code that edits an inode cannot change the cache.
+  \item \textbf{\texttt{experiments/run.py}} runs each workload under each policy and cache size. It times every read and writes one CSV row per run.
+  \item \textbf{\texttt{experiments/plot.py}} turns the CSV into the figure and the table.
+  \item \textbf{\texttt{experiments/test\_cache.py}} is an optional failsafe. It checks that each policy evicts in the right order.
+\end{itemize}
+
+ The assignment tests or the tests in \texttt{test\_cache.py} are not rerun; both remain optional failsafes. In every run, the harness checks each block against its known contents. It also checks that the run returns the same bytes as the no-cache run. All \NRuns{} runs passed. 
+ 
+ \textbf{Not done yet:} the full-scale runs.
+
+\section{Preliminary Results}
+
+These are small runs: 10{,}000 Zipf reads, 2 seeds, 2 scan passes, and scans every 1{,}000 or 2{,}500 reads. They ran on \EnvLine. Hit rates are fixed by the seed. Each timing comes from one run per seed.
+
+\begin{figure}[ht]
+\centering
+\includegraphics{small_fig_results.pdf}
+\caption{(a, b) Data-block hit rate vs.\ cache size. On the scan, LRU and 2Q overlap at 0\% up to 50\%. (c) Hit rate on the Zipf reads of the mixed workload, at 25\% cache. Colors are as in the legend in (a). Bars show the mean of 2 seeds, with min--max error bars.}
+\end{figure}
+
+\textbf{Skewed and scan: } In Figure 1a, b and Table 1, at 25\% cache, LRU cuts log-file reads by \ZipfLruSaved\% on 
+the Zipf workload. That is above the 50\% threshold. On the looping scan, 
+LRU's data-block hit rate is \ScanLruHit\%. Inode reads still hit \ScanInodeHit\% of the time.
+ So the data blocks are counted on their own. Even a cache sized at 100\% of the data gives LRU \ScanLruHitFull\% on the scan. The inodes take space too, so the loop still does not fit.
+
+\textbf{Mixed workload:} With no scans, LRU and 2Q are almost tied (Figure 1c). 
+With a full scan every \MixedK{} reads,
+ LRU drops to \MixedLruZipfHit\% on the Zipf reads. 2Q keeps \MixedTwoqZipfHit\%. 
+ The gap is \MixedGap{} points. That supports the new part of $H_1$, but only just.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\input{../results/small_table.tex}
+\caption{Reads that reach the log file, and time per read, at 25\% cache. Values are means over seeds. On the looping scan, all the saved reads are inode reads; no data block hits.}
+\end{table}
+
+\textbf{Latency:} The harness records the time of every read (Table 1). On the Zipf workload, the median read took \ZipfMedNone{}~$\mu$s with no cache and \ZipfMedLru{}~$\mu$s with LRU. Every read takes only microseconds, because the OS already keeps the image in memory. The other differences come from single runs. Conclusions are not yet drawn from them.
+
+\section{Changes to the Plan}
+
+\begin{itemize}
+  \item \textbf{Mixed workload} (feedback 1). It is Zipf reads with a full scan every $K$ reads. The hit rate on the Zipf reads is measured only, since scans push that hot data out of an LRU cache~\cite{arc}. It adds a third part to $H_1$.
+  \item \textbf{Second policy, 2Q}~\cite{twoq} (feedback 1). It is built so that blocks used once cannot push out hot ones. I use the settings the 2Q paper recommends: 25\% for the probation queue and 50\% for the ghost list.
+  \item \textbf{Latency as a metric} (feedback 2). The median and 99th-percentile time per read are chosen to be reported.
+  \item \textbf{13 of the 14 reads use the cache, not all 14.} The checkpoint read stays direct, as the proposal explained.
+\end{itemize}
+I do not intend to switch to the fallback plan.
+
+\section{Remaining Work and Risks}
+
+\textbf{Dec 3--5:} run the full experiments: 50{,}000 reads, 
+5 seeds, 5 scan passes, and $K \in \{500, 1000, 2000, 5000\}$. \textbf{Dec 6:} make the final figures and tables. \textbf{Dec 7--10:} write the report. \textbf{Dec 11:} submission.
+
+\textbf{Risks.} The 2Q gap is close to its 5-point threshold. The full runs may refute that part. If so, I will report it and explain why. Microsecond timings are noisy. If I run short on time, I will run only the 25\% cache size. That still tests $H_0$ against $H_1$.
+
+\section{Use of AI Agents}
+
+I used Claude Code to understand the concepts and for debuging my code mostly.   
+It reviewed the lack of clarity from my readme file and reports, and helped to correct them.  
+
+\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
+\bibitem{lfs} M.~Rosenblum and J.~K.~Ousterhout. The Design and Implementation of a Log-Structured File System. \emph{ACM Transactions on Computer Systems}, 10(1):26--52, 1992.
+\bibitem{arc} N.~Megiddo and D.~S.~Modha. ARC: A Self-Tuning, Low Overhead Replacement Cache. In \emph{Proc.\ 2nd USENIX FAST}, 2003.
+\bibitem{twoq} T.~Johnson and D.~Shasha. 2Q: A Low Overhead High Performance Buffer Management Replacement Algorithm. In \emph{Proc.\ 20th VLDB}, 1994.
+\end{thebibliography}
+
+\end{document}

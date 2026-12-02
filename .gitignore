@@ -1,0 +1,14 @@
+build
+scripts/roster.txt
+lfstest.log
+__pycache__
+maco
+ 
+.DS_Store 
+results/*.img
+ 
+report/*.aux
+report/*.log
+report/*.out
+report/*.fls
+report/*.fdb_latexmk

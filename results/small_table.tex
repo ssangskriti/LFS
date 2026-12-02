@@ -1,0 +1,17 @@
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Workload & Cache & Log-file reads & Saved & Median ($\mu$s) & p99 ($\mu$s) \\
+\midrule
+Skewed (Zipf) & No cache & 20,000 & -- & 4.6 & 6.7 \\
+ & LRU & 4,102 & 79\% & 2.1 & 7.7 \\
+ & 2Q & 3,920 & 80\% & 2.0 & 8.5 \\
+\addlinespace
+Looping scan & No cache & 8,192 & -- & 4.7 & 6.8 \\
+ & LRU & 4,608 & 44\% & 4.6 & 36.8 \\
+ & 2Q & 4,608 & 44\% & 5.2 & 9.3 \\
+\addlinespace
+Mixed (scan every 1,000) & No cache & 56,864 & -- & 4.6 & 6.8 \\
+ & LRU & 24,494 & 57\% & 4.3 & 7.3 \\
+ & 2Q & 21,582 & 62\% & 5.1 & 9.2 \\
+\bottomrule
+\end{tabular}
