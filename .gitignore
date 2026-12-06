@@ -4,7 +4,7 @@ lfstest.log
 __pycache__
 maco
 
-README.md 
+/README.md
 
 .DS_Store 
 results/*.img

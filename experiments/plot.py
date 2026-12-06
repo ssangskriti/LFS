@@ -65,7 +65,7 @@ def fig_hitrate(rows, out):
 
 def fig_mixed(rows, out, frac=0.25):
     everys = sorted({int(r["scan_every"]) for r in rows if r["workload"] == "mixed"}, reverse=True)
-    groups = [("No scans", "zipf", None)] + [("Scan every\n%s reads" % format(e, ","), "mixed", e) for e in everys]
+    groups = [("none", "zipf", None)] + [(format(e, ","), "mixed", e) for e in everys]
     fig, ax = plt.subplots(figsize=(3.7, 1.95))
     width = 0.36
     for i, pol in enumerate(("lru", "2q")):
@@ -84,10 +84,11 @@ def fig_mixed(rows, out, frac=0.25):
                     va="bottom", fontsize=8, color=INK)
     ax.set_xticks(range(len(groups)))
     ax.set_xticklabels([g[0] for g in groups])
+    ax.set_xlabel("Full scan every N reads")
     ax.set_ylabel("Hit rate on Zipf reads (%)")
-    ax.set_ylim(0, 90)
+    ax.set_ylim(0, 100)
     ax.set_title("Mixed workload, cache = %d%% of data" % (frac * 100), fontsize=9, color=INK, loc="left")
-    ax.legend(loc="upper right", ncol=2)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0))
     fig.tight_layout()
     fig.savefig(out)
     plt.close(fig)
@@ -116,7 +117,8 @@ def fig_combined(rows, out, frac=0.25):
 
     ax = axes[2]
     everys = sorted({int(r["scan_every"]) for r in rows if r["workload"] == "mixed"}, reverse=True)
-    groups = [("none", "zipf", None)] + [("every\n%s" % format(e, ","), "mixed", e) for e in everys]
+    short = lambda e: "%gk" % (e / 1000) if e >= 1000 else str(e)   # 5000 -> "5k", 2500 -> "2.5k"
+    groups = [("none", "zipf", None)] + [(short(e), "mixed", e) for e in everys]
     width = 0.38
     for i, pol in enumerate(("lru", "2q")):
         means, errs = [], [[], []]
@@ -133,7 +135,7 @@ def fig_combined(rows, out, frac=0.25):
             ax.text(b.get_x() + b.get_width() / 2, mm + 1.5, "%.0f" % mm, ha="center",
                     va="bottom", fontsize=7, color=INK)
     ax.set_xticks(range(len(groups))); ax.set_xticklabels([g[0] for g in groups])
-    ax.set_xlabel("Full scan inserted (reads)")
+    ax.set_xlabel("Full scan every N reads")
     ax.set_ylabel("Hit rate on Zipf reads (%)")
     ax.set_ylim(0, 100)
     ax.set_title("(c) Mixed, %d%% cache" % (frac * 100), fontsize=8.5, color=INK, loc="left")
@@ -183,7 +185,7 @@ def numbers(rows, out, env):
         rs = pick(rows, workload=wl, policy=pol, cache_frac=frac, **extra)
         return statistics.mean(1 - r["log_reads"] / r["base_log_reads"] for r in rs) * 100
     everys = sorted({int(r["scan_every"]) for r in rows if r["workload"] == "mixed"})
-    k = everys[0]
+    k = 1000 if 1000 in everys else everys[0]          # H1 is stated at a scan every 1,000 reads
     vals = {
         "ZipfLruSaved": "%.0f" % saved("zipf", "lru", 0.25),
         "ZipfLruHit": "%.0f" % pct("zipf", "lru", 0.25, "block_hit"),
