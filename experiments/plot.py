@@ -4,7 +4,8 @@
 #   python3 experiments/plot.py --scale small
 #
 # Writes results/<scale>_fig_hitrate.pdf, results/<scale>_fig_mixed.pdf,
-# results/<scale>_table.tex and results/<scale>_numbers.tex.
+# results/<scale>_table.tex, results/<scale>_numbers.tex and
+# results/<scale>_spread.tex.
 import argparse, csv, os, statistics
 import matplotlib
 matplotlib.use("Agg")
@@ -208,6 +209,28 @@ def numbers(rows, out, env):
             fh.write("\\newcommand{\\%s}{%s}\n" % (name, v.replace("_", "\\_")))
 
 
+def spread(rows, out, frac=0.25, threshold=5.0):
+    # 2Q vs LRU on the mixed workload: hit rate on the Zipf reads, with the
+    # spread of the gap across seeds, for each scan interval.
+    everys = sorted({int(r["scan_every"]) for r in rows if r["workload"] == "mixed"})
+    nseeds = len({r["seed"] for r in rows if r["workload"] == "mixed"})
+    lines = [r"\begin{tabular}{@{}rrrrrr@{}}", r"\toprule",
+             r"Scan every & LRU (\%) & 2Q (\%) & Gap (points) & Gap range & Seeds with gap $\geq$ " + "%g" % threshold + r" \\",
+             r"\midrule"]
+    for e in everys:
+        lru, twoq, gaps = [], [], []
+        for seed in sorted({r["seed"] for r in rows if r["workload"] == "mixed"}, key=int):
+            l = pick(rows, workload="mixed", policy="lru", cache_frac=frac, scan_every=e, seed=seed)
+            q = pick(rows, workload="mixed", policy="2q", cache_frac=frac, scan_every=e, seed=seed)
+            l, q = l[0]["zipf_block_hit"] * 100, q[0]["zipf_block_hit"] * 100
+            lru.append(l); twoq.append(q); gaps.append(q - l)
+        lines.append("%s & %.1f & %.1f & %.1f & %.1f--%.1f & %d of %d \\\\" % (
+            format(e, ","), statistics.mean(lru), statistics.mean(twoq), statistics.mean(gaps),
+            min(gaps), max(gaps), sum(g >= threshold for g in gaps), nseeds))
+    lines += [r"\bottomrule", r"\end{tabular}"]
+    open(out, "w").write("\n".join(lines) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scale", default="small")
@@ -220,6 +243,7 @@ def main():
     fig_combined(rows, os.path.join(d, "%s_fig_results.pdf" % a.scale))
     table(rows, os.path.join(d, "%s_table.tex" % a.scale))
     numbers(rows, os.path.join(d, "%s_numbers.tex" % a.scale), env)
+    spread(rows, os.path.join(d, "%s_spread.tex" % a.scale))
     print("wrote figures, table and numbers to", os.path.abspath(d))
 
 

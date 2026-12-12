@@ -2,16 +2,16 @@
 \toprule
 Workload & Cache & Log-file reads & Saved & Median ($\mu$s) & p99 ($\mu$s) \\
 \midrule
-Skewed (Zipf) & No cache & 100,000 & -- & 6.9 & 27.8 \\
- & LRU & 19,489 & 81\% & 2.4 & 13.7 \\
- & 2Q & 16,805 & 83\% & 2.5 & 19.0 \\
+Skewed (Zipf) & No cache & 100,000 & -- & 4.5 & 58.9 \\
+ & LRU & 19,489 & 81\% & 1.4 & 11.9 \\
+ & 2Q & 16,805 & 83\% & 1.5 & 20.7 \\
 \addlinespace
-Looping scan & No cache & 20,480 & -- & 7.0 & 8.6 \\
- & LRU & 11,520 & 44\% & 5.5 & 10.0 \\
- & 2Q & 11,520 & 44\% & 6.5 & 48.4 \\
+Looping scan & No cache & 20,480 & -- & 4.7 & 147.3 \\
+ & LRU & 11,520 & 44\% & 3.7 & 19.2 \\
+ & 2Q & 11,520 & 44\% & 4.2 & 37.5 \\
 \addlinespace
-Mixed (scan every 1,000) & No cache & 300,704 & -- & 6.9 & 27.5 \\
- & LRU & 130,680 & 57\% & 5.4 & 15.7 \\
- & 2Q & 112,396 & 63\% & 6.1 & 19.4 \\
+Mixed (scan every 1,000) & No cache & 300,704 & -- & 4.3 & 37.9 \\
+ & LRU & 130,680 & 57\% & 3.3 & 26.8 \\
+ & 2Q & 112,396 & 63\% & 3.7 & 29.5 \\
 \bottomrule
 \end{tabular}

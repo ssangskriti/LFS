@@ -1,1 +1,1 @@
-macOS-26.5.2-arm64-arm-64bit-Mach-O; Python 3.13.2; 234 runs in 290 s
+macOS-26.5.2-arm64-arm-64bit-Mach-O; Python 3.13.2; 234 runs in 223 s

@@ -8,7 +8,7 @@
 \setlist{nosep,leftmargin=*}
 \graphicspath{{../results/}}
  
-\input{../results/small_numbers.tex}
+\input{../results/full_numbers.tex}
 
 \title{Adding an LRU Cache to LFS}
 \author{Sristy Sangskriti}
@@ -41,22 +41,21 @@ All changes are in the repository, \url{https://github.com/ssangskriti/LFS}. The
   A new helper, \texttt{\_read\_log}, handles 13 of the 14 log reads. 
   Only the checkpoint read stays direct. The helper counts lookups and hits for each kind of object, and counts reads that reach the file. It only caches complete objects inside the log. It also gives each caller a fresh copy, so code that edits an inode cannot change the cache.
   \item \textbf{\texttt{experiments/run.py}} runs each workload under each policy and cache size. It times every read and writes one CSV row per run.
-  \item \textbf{\texttt{experiments/plot.py}} turns the CSV into the figure and the table.
+  \item \textbf{\texttt{experiments/plot.py}} turns the CSV into the figure, the table and the spread table.
   \item \textbf{\texttt{experiments/test\_cache.py}} is an optional failsafe. It checks that each policy evicts in the right order.
 \end{itemize}
 
- The assignment tests or the tests in \texttt{test\_cache.py} are not rerun; both remain optional failsafes. In every run, the harness checks each block against its known contents. It also checks that the run returns the same bytes as the no-cache run. All \NRuns{} runs passed. 
- 
- \textbf{Not done yet:} the full-scale runs.
+ The 28 assignment tests are rerun with the cache on, before the full runs. They pass with the cache off, with LRU and 2Q at 2 MB, and with 2Q at 8 KB, where the cache evicts all the time. The tests in \texttt{test\_cache.py} remain an optional failsafe. In every run, the harness checks each block against its known contents. It also checks that the run returns the same bytes as the no-cache run. All \NRuns{} runs passed. 
 
-\section{Preliminary Results}
 
-These are small runs: 10{,}000 Zipf reads, 2 seeds, 2 scan passes, and scans every 1{,}000 or 2{,}500 reads. They ran on \EnvLine. Hit rates are fixed by the seed. Each timing comes from one run per seed.
+\section{Results}
+
+These are the full runs: 50{,}000 Zipf reads, 5 seeds, 5 scan passes, and scans every 500, 1{,}000, 2{,}000 or 5{,}000 reads. They ran on \EnvLine. Hit rates are fixed by the seed. Each timing comes from one run per seed.
 
 \begin{figure}[ht]
 \centering
-\includegraphics{small_fig_results.pdf}
-\caption{(a, b) Data-block hit rate vs.\ cache size. On the scan, LRU and 2Q overlap at 0\% up to 50\%. (c) Hit rate on the Zipf reads of the mixed workload, at 25\% cache. Colors are as in the legend in (a). Bars show the mean of 2 seeds, with min--max error bars.}
+\includegraphics{full_fig_results.pdf}
+\caption{(a, b) Data-block hit rate vs.\ cache size. On the scan, LRU and 2Q overlap at 0\% up to 50\%. (c) Hit rate on the Zipf reads of the mixed workload, at 25\% cache. Colors are as in the legend in (a). Bars show the mean of 5 seeds, with min--max error bars.}
 \end{figure}
 
 \textbf{Skewed and scan: } In Figure 1a, b and Table 1, at 25\% cache, LRU cuts log-file reads by \ZipfLruSaved\% on 
@@ -67,16 +66,23 @@ LRU's data-block hit rate is \ScanLruHit\%. Inode reads still hit \ScanInodeHit\
 \textbf{Mixed workload:} With no scans, LRU and 2Q are almost tied (Figure 1c). 
 With a full scan every \MixedK{} reads,
  LRU drops to \MixedLruZipfHit\% on the Zipf reads. 2Q keeps \MixedTwoqZipfHit\%. 
- The gap is \MixedGap{} points. That supports the new part of $H_1$, but only just.
+ The gap is \MixedGap{} points. Across the 5 seeds, the gap ranges from 9.0 to 9.5 points, so it is above 5 in every seed (Table 2). That supports the new part of $H_1$. The gap shrinks as scans get rarer. With a scan every 5{,}000 reads, it is 4.7 points.
 
 \begin{table}[ht]
 \centering
 \footnotesize
-\input{../results/small_table.tex}
+\input{../results/full_table.tex}
 \caption{Reads that reach the log file, and time per read, at 25\% cache. Values are means over seeds. On the looping scan, all the saved reads are inode reads; no data block hits.}
 \end{table}
 
-\textbf{Latency:} The harness records the time of every read (Table 1). On the Zipf workload, the median read took \ZipfMedNone{}~$\mu$s with no cache and \ZipfMedLru{}~$\mu$s with LRU. Every read takes only microseconds, because the OS already keeps the image in memory. The other differences come from single runs. Conclusions are not yet drawn from them.
+\begin{table}[ht]
+\centering
+\footnotesize
+\input{../results/full_spread.tex}
+\caption{Hit rate on the Zipf reads of the mixed workload at 25\% cache, per scan interval. The gap is 2Q minus LRU; its range is across the 5 seeds.}
+\end{table}
+
+\textbf{Latency:} The harness records the time of every read (Table 1). On the Zipf workload, the median read took \ZipfMedNone{}~$\mu$s with no cache and \ZipfMedLru{}~$\mu$s with LRU. Every read takes only microseconds, because the OS already keeps the image in memory. The other differences are a few microseconds.
 
 \section{Changes to the Plan}
 
@@ -85,15 +91,16 @@ With a full scan every \MixedK{} reads,
   \item \textbf{Second policy, 2Q}~\cite{twoq} (feedback 1). It is built so that blocks used once cannot push out hot ones. I use the settings the 2Q paper recommends: 25\% for the probation queue and 50\% for the ghost list.
   \item \textbf{Latency as a metric} (feedback 2). The median and 99th-percentile time per read are chosen to be reported.
   \item \textbf{13 of the 14 reads use the cache, not all 14.} The checkpoint read stays direct, as the proposal explained.
+  \item \textbf{Assignment tests with the cache on} (status update feedback). They are run in four cache settings before the full runs.
+  \item \textbf{2Q result with its spread across seeds} (status update feedback). The gap is reported with its range over the 5 seeds (Table 2).
 \end{itemize}
 I do not intend to switch to the fallback plan.
 
 \section{Remaining Work and Risks}
 
-\textbf{Dec 3--5:} run the full experiments: 50{,}000 reads, 
-5 seeds, 5 scan passes, and $K \in \{500, 1000, 2000, 5000\}$. \textbf{Dec 6:} make the final figures and tables. \textbf{Dec 7--10:} write the report. \textbf{Dec 11:} submission.
+The full runs, figures and tables are done. \textbf{Dec 11:} submission.
 
-\textbf{Risks.} The 2Q gap is close to its 5-point threshold. The full runs may refute that part. If so, I will report it and explain why. Microsecond timings are noisy. If I run short on time, I will run only the 25\% cache size. That still tests $H_0$ against $H_1$.
+\textbf{Risks.} Microsecond timings are noisy.
 
 \section{Use of AI Agents}
 
