@@ -10,7 +10,7 @@
  
 \input{../results/full_numbers.tex}
 
-\title{Adding an LRU Cache to LFS}
+\title{Adding LRU Cache to LFS}
 \author{Sristy Sangskriti}
 \date{}
 
@@ -18,39 +18,84 @@
 \maketitle
 \vspace{-2em}
 
-\section{Summary}
+\section{Introduction}
 
-The LFS design assumes that a cache absorbs most reads~\cite{lfs}. Class LFS has no cache. 
-The goal is to find how many reads a cache saves, and how much that depends on the access pattern. 
-Addressing the feedback, a second policy 2Q, that is built to resist scans, has been tested.
+The LFS design assumes that a cache absorbs most reads~\cite{lfs}. Disk traffic is then mostly writes, and a log is the fastest layout for writes. The class LFS has no cache. Every read goes to the log file, so the assumption has not been tested on it.
 
-The cache holds 25\% of the data. $H_1$ has three parts. 
-On a skewed workload, LRU cuts log-file reads by at least half. 
-On a looping scan, LRU's data-block hit rate stays under 5\%. 
-On a mixed workload, 2Q beats LRU by at least 5 points on the skewed reads. 
-$H_0$ is that at least one of these fails.
+The research question is how many reads a cache actually saves in the class LFS, and how much that depends on the access pattern, i.e., which data gets read and in what order. This matters because the answer is not the same for every workload. Real file systems have a few hot files that get most reads, which is where a cache should help. They also have scans, such as backups and large file copies, which read every block once and can push the hot data out of a simple cache. Addressing the feedback, a second policy, 2Q, which is built to resist scans, has also been tested.
 
-\section{Implementation Status}
+The cache holds 25\% of the data. $H_1$ has three parts. On a skewed workload, LRU cuts log-file reads by at least half. On a looping scan, LRU's data-block hit rate stays under 5\%. On a mixed workload, with a full scan every 1{,}000 reads, 2Q beats LRU by at least 5 points on the skewed reads. $H_0$ is that at least one of these fails.
 
-All changes are in the repository, \url{https://github.com/ssangskriti/LFS}. The setup and run steps are in \url{https://github.com/ssangskriti/LFS/blob/main/README.md}.
+All three parts hold in every run. On the skewed workload, LRU cuts log-file reads by \ZipfLruSaved\%. On the looping scan, its data-block hit rate is \ScanLruHit\%. On the mixed workload, 2Q beats LRU by \MixedGap{} points on the skewed reads, with a range of 9.0 to 9.5 points across the 5 seeds. So $H_0$ is rejected. The 2Q advantage depends on how often scans happen. It falls to 4.7 points when a scan comes every 5{,}000 reads. Reads take only microseconds with or without the cache, because the operating system already keeps the log file in memory.
+
+\section{Background}
+
+\textbf{LFS:} LFS~\cite{lfs} writes everything to the end of a log. To change a file, it writes the new block, a new copy of the inode, and a new piece of the inode map at the end of the log. Old copies stay in the log, but nothing points to them anymore. LFS bases its cache assumption on earlier measurements of real users. Synthetic workloads are used here instead, so the access pattern can be controlled.
+
+\textbf{LRU:} An LRU cache evicts whatever has gone unused the longest. It works well when recently used data is used again soon. LRU is known to handle long sequential scans poorly, because scanned data pushes frequently used data out of the cache~\cite{arc}. A looping scan is its worst case. If the loop is larger than the cache, each block is reused only after every other block has been read, so LRU evicts it just before it is needed again.
+
+\textbf{2Q:} 2Q~\cite{twoq} keeps three lists. New blocks go into a small probation queue, which is first in, first out. A block pushed out of probation is remembered as a ghost: only its address is kept, not its data. If a ghost is read again, the block moves to the main list, which is LRU. A scan reads each block once, so its blocks only pass through probation and cannot push hot blocks out of the main list.
+
+\textbf{Why LFS makes the cache simple:} LFS never overwrites data in place, and the class LFS has no cleaner, so log space is never reused. A cache keyed by log offset can therefore never hold stale data, and it needs no invalidation. The checkpoint at offset 0 is the only thing rewritten, and it is only read at startup.
+
+\section{Design and Implementation}
+
+The starting point is the Python implementation of the LFS from the programming assignment, which passed all tests. It keeps the whole file system in one image file. The file starts with a checkpoint region holding the log length and pointers to the inode map pieces, followed by an append-only log. The inode map is kept in memory and rebuilt from the checkpoint at startup. Inodes have 14 direct pointers, so files are at most 56 KB. It supports lookup, stat, read, write, create, and unlink, with no cleaner and no cache. All changes are in the repository, \url{https://github.com/ssangskriti/LFS}. The setup and run steps are in \url{https://github.com/ssangskriti/LFS/blob/main/README.md}.
+
 \begin{itemize}
-  \item \textbf{\texttt{src/lfs-py.py}} Two cache classes are added, \texttt{LRUCache} and \texttt{TwoQCache}. 
-  Both are keyed by log offset and sized in bytes. 
-  \texttt{LFS\_Log} now takes two optional arguments, \texttt{cache\_bytes} and 
-  \texttt{policy}. By default the cache is off, so the baseline is the original code. 
-  A new helper, \texttt{\_read\_log}, handles 13 of the 14 log reads. 
+  \item \textbf{\texttt{src/lfs-py.py}} Two cache classes are added, \texttt{LRUCache} and \texttt{TwoQCache}.
+  Both are keyed by log offset and sized in bytes.
+  \texttt{LFS\_Log} now takes two optional arguments, \texttt{cache\_bytes} and
+  \texttt{policy}. By default the cache is off, so the baseline is the original code.
+  A new helper, \texttt{\_read\_log}, handles 13 of the 14 log reads.
   Only the checkpoint read stays direct. The helper counts lookups and hits for each kind of object, and counts reads that reach the file. It only caches complete objects inside the log. It also gives each caller a fresh copy, so code that edits an inode cannot change the cache.
   \item \textbf{\texttt{experiments/run.py}} runs each workload under each policy and cache size. It times every read and writes one CSV row per run.
   \item \textbf{\texttt{experiments/plot.py}} turns the CSV into the figure, the table and the spread table.
   \item \textbf{\texttt{experiments/test\_cache.py}} is an optional failsafe. It checks that each policy evicts in the right order.
 \end{itemize}
 
- The 28 assignment tests are rerun with the cache on, before the full runs. They pass with the cache off, with LRU and 2Q at 2 MB, and with 2Q at 8 KB, where the cache evicts all the time. The tests in \texttt{test\_cache.py} remain an optional failsafe. In every run, the harness checks each block against its known contents. It also checks that the run returns the same bytes as the no-cache run. All \NRuns{} runs passed. 
+Some design decisions affect the results:
+\begin{itemize}
+  \item Inodes and data blocks share the cache. Every read of a file block first reads the file's inode. Inodes are 64 bytes and blocks are 4{,}096 bytes, so the capacity is counted in bytes. Because inode reads can hit even when data blocks do not, the hit rate on data blocks is reported on its own.
+  \item Cache size is a share of the 8 MB of data. The inodes are not counted in that share, so a cache of 100\% of the data is slightly smaller than everything the workload reads.
+  \item 13 of the 14 reads use the cache. The checkpoint read stays direct, since it is rewritten in place.
+  \item \textbf{2Q settings:} The settings the 2Q paper recommends are used: 25\% of the cache for the probation queue and 50\% for the ghost list.
+\end{itemize}
 
+\section{Experimental Methodology}
+
+\textbf{Baseline:} The baseline is the unmodified LFS, with the cache off. Every read goes to the log file.
+
+\textbf{Test file system:} \texttt{run.py} builds an image of 256 files with 8 blocks each, 32 KB per file and 8 MB in total. Every block gets known contents, made from its file and block number, so every read can be checked.
+
+\textbf{Workloads:} All workloads only read.
+\begin{itemize}
+  \item \textbf{Skewed (Zipf):} 50{,}000 reads. A file is picked with a Zipf distribution, $\alpha = 1.0$: the file ranked $r$ is picked with weight $1/r$. The block in the file is picked at random.
+  \item \textbf{Looping scan:} every block of every file in order, 2{,}048 reads per pass, repeated 5 times.
+  \item \textbf{Mixed:} the 50{,}000 Zipf reads, with a full scan inserted every $K$ reads, for $K$ = 500, 1{,}000, 2{,}000 and 5{,}000.
+\end{itemize}
+
+\textbf{Parameters:} Each workload is run with no cache, LRU and 2Q. The cache size is 10\%, 25\%, 50\% and 100\% of the 8 MB of data. Each run opens the image again with the given setting, and the counters are reset after opening.
+
+\textbf{Metrics:} Reads that reach the log file, and the hit rate counted separately for data blocks and inodes, come from counters in the code. On the mixed workload, the hit rate on the Zipf reads is measured on its own, since that is the hot data scans push out. Each read is timed with \texttt{time.perf\_counter\_ns}, and the median and 99th-percentile time per read are reported.
+
+\textbf{Correctness:} In every run, the harness checks each block against its known contents. It also checks that the run returns the same bytes as the no-cache run. All \NRuns{} runs passed. The 28 assignment tests are rerun with the cache on, before the full runs. They pass with the cache off, with LRU and 2Q at 2 MB, and with 2Q at 8 KB, where the cache evicts all the time. The tests in \texttt{test\_cache.py} remain an optional failsafe.
+
+\textbf{Trials and environment:} The Zipf and mixed workloads run with 5 random seeds. The looping scan has no randomness, so it runs once per setting. That is \NRuns{} runs in total. Hit rates are fixed by the seed, so a rerun gives the same hit rates. Each timing comes from one run per seed. The runs used an Apple M2 with 16 GB of RAM: \EnvLine. The README lists the commands that rerun the experiments and regenerate each figure and table.
+
+\textbf{Differences from the plan:}
+\begin{itemize}
+  \item \textbf{Mixed workload} (feedback 1): It is Zipf reads with a full scan every $K$ reads. The hit rate on the Zipf reads is measured only, since scans push that hot data out of an LRU cache~\cite{arc}. It adds a third part to $H_1$.
+  \item \textbf{Second policy, 2Q}~\cite{twoq} (feedback 1): It is built so that blocks used once cannot push out hot ones.
+  \item \textbf{Latency as a metric} (feedback 2): The median and 99th-percentile time per read are reported.
+  \item 13 of the 14 reads use the cache, not all 14. The checkpoint read stays direct, as the proposal explained.
+  \item \textbf{Assignment tests with the cache on} (status update feedback): They are run in four cache settings before the full runs.
+  \item \textbf{2Q result with its spread across seeds} (status update feedback): The gap is reported with its range over the 5 seeds (Table 2).
+  \item \textbf{Python 3.13.2} was used, instead of the 3.13.3 listed in the proposal.
+\end{itemize}
+The fallback plan was not needed.
 
 \section{Results}
-
-These are the full runs: 50{,}000 Zipf reads, 5 seeds, 5 scan passes, and scans every 500, 1{,}000, 2{,}000 or 5{,}000 reads. They ran on \EnvLine. Hit rates are fixed by the seed. Each timing comes from one run per seed.
 
 \begin{figure}[ht]
 \centering
@@ -58,21 +103,21 @@ These are the full runs: 50{,}000 Zipf reads, 5 seeds, 5 scan passes, and scans 
 \caption{(a, b) Data-block hit rate vs.\ cache size. On the scan, LRU and 2Q overlap at 0\% up to 50\%. (c) Hit rate on the Zipf reads of the mixed workload, at 25\% cache. Colors are as in the legend in (a). Bars show the mean of 5 seeds, with min--max error bars.}
 \end{figure}
 
-\textbf{Skewed and scan: } In Figure 1a, b and Table 1, at 25\% cache, LRU cuts log-file reads by \ZipfLruSaved\% on 
-the Zipf workload. That is above the 50\% threshold. On the looping scan, 
+\textbf{Skewed and scan: } In Figure 1a, b and Table 1, at 25\% cache, LRU cuts log-file reads by \ZipfLruSaved\% on
+the Zipf workload. That is above the 50\% threshold. LRU's data-block hit rate there is \ZipfLruHit\%, and 2Q's is \ZipfTwoqHit\%. On the looping scan,
 LRU's data-block hit rate is \ScanLruHit\%. Inode reads still hit \ScanInodeHit\% of the time.
- So the data blocks are counted on their own. Even a cache sized at 100\% of the data gives LRU \ScanLruHitFull\% on the scan. The inodes take space too, so the loop still does not fit.
+ So the data blocks are counted on their own. Even a cache sized at 100\% of the data gives LRU \ScanLruHitFull\% on the scan. 2Q also gets 0\% up to 50\%, but 64.8\% at 100\%.
 
-\textbf{Mixed workload:} With no scans, LRU and 2Q are almost tied (Figure 1c). 
+\textbf{Mixed workload:} With no scans, LRU and 2Q are almost tied (Figure 1c).
 With a full scan every \MixedK{} reads,
- LRU drops to \MixedLruZipfHit\% on the Zipf reads. 2Q keeps \MixedTwoqZipfHit\%. 
- The gap is \MixedGap{} points. Across the 5 seeds, the gap ranges from 9.0 to 9.5 points, so it is above 5 in every seed (Table 2). That supports the new part of $H_1$. The gap shrinks as scans get rarer. With a scan every 5{,}000 reads, it is 4.7 points.
+ LRU drops to \MixedLruZipfHit\% on the Zipf reads. 2Q keeps \MixedTwoqZipfHit\%.
+ The gap is \MixedGap{} points. Across the 5 seeds, the gap ranges from 9.0 to 9.5 points, so it is above 5 in every seed (Table 2). The gap shrinks as scans get rarer. With a scan every 5{,}000 reads, it is 4.7 points.
 
 \begin{table}[ht]
 \centering
 \footnotesize
 \input{../results/full_table.tex}
-\caption{Reads that reach the log file, and time per read, at 25\% cache. Values are means over seeds. On the looping scan, all the saved reads are inode reads; no data block hits.}
+\caption{Reads that reach the log file, and time per read, at 25\% cache. Values are means over seeds, with the min--max range across seeds in brackets. On the looping scan, all the saved reads are inode reads; no data block hits.}
 \end{table}
 
 \begin{table}[ht]
@@ -82,30 +127,52 @@ With a full scan every \MixedK{} reads,
 \caption{Hit rate on the Zipf reads of the mixed workload at 25\% cache, per scan interval. The gap is 2Q minus LRU; its range is across the 5 seeds.}
 \end{table}
 
-\textbf{Latency:} The harness records the time of every read (Table 1). On the Zipf workload, the median read took \ZipfMedNone{}~$\mu$s with no cache and \ZipfMedLru{}~$\mu$s with LRU. Every read takes only microseconds, because the OS already keeps the image in memory. The other differences are a few microseconds.
+\textbf{Latency:} The harness records the time of every read (Table 1). On the Zipf workload, the median read took \ZipfMedNone{}~$\mu$s with no cache and \ZipfMedLru{}~$\mu$s with LRU. Every read takes only microseconds, because the OS already keeps the image in memory. The other differences are a few microseconds. The 99th-percentile times vary a lot between seeds.
 
-\section{Changes to the Plan}
+\section{Discussion}
+
+\textbf{The hypothesis:} All three parts of $H_1$ hold in every run, so $H_0$ is rejected.
+\begin{itemize}
+  \item \textbf{Skewed workload:} LRU saves between 80.4\% and 80.6\% of log-file reads in each seed, well above half. In a Zipf workload, a few files get most reads. At 25\% cache, the blocks of those files fit, so most reads hit. Their inodes hit too, 93.5\% of the time, which adds to the saved reads.
+  \item \textbf{Looping scan:} LRU's data-block hit rate is 0\% at every cache size. The loop is larger than the cache, so LRU always evicts the block that is read next. The 44\% of reads saved on the scan come only from inodes. Each file's inode is read 8 times in a row, once per block, so it hits 7 times out of 8.
+  \item \textbf{Mixed workload:} 2Q beats LRU by 9.0 to 9.5 points in every seed. Each scan reads every block once. In LRU, those blocks push the hot Zipf blocks out, and they have to be read again after each scan. In 2Q, scan blocks only pass through probation, so the hot blocks in the main list stay.
+\end{itemize}
+
+\textbf{Unexpected results:}
+\begin{itemize}
+  \item LRU gets 0\% on the scan even at 100\% cache. The cache size is a share of the data only. The 256 inodes also take space, so the loop is still slightly larger than the cache. That is exactly LRU's worst case.
+  \item 2Q gets 64.8\% on the scan at 100\% cache. Tracing that run shows no hits in the first pass, 511 in the second, and 2{,}040 of 2{,}048 blocks in each later pass. Most hits come from the main list. A block pushed out of probation is remembered as a ghost. When the loop comes back to it while it is still remembered, it moves to the main list. After that, new blocks only push out probation blocks, so the main list keeps almost the whole loop. At 50\% cache and below, the ghost list is too small. Each block is forgotten before the loop returns to it, so nothing reaches the main list.
+  \item The 2Q gap shrinks as scans get rarer. It goes from 10.2 points with a scan every 500 reads to 4.7 points with a scan every 5{,}000 reads. Between scans, LRU refills the cache with hot blocks. With rarer scans, more reads happen with a full cache, so LRU loses less. The third part of $H_1$ holds only when scans are frequent, every 2{,}000 reads or more often.
+  \item 2Q is slightly better even without scans. At 25\% cache it gets 70.2\% against 67.5\% for LRU, and at 10\% cache 55.3\% against 48.3\%. The Zipf workload has a long tail of files that are read rarely. In 2Q, those blocks likely stay in probation and do not push out popular blocks.
+  \item Saved reads do not mean much faster reads. The cache cuts the median Zipf read from \ZipfMedNone{}~$\mu$s to \ZipfMedLru{}~$\mu$s, but on the mixed workload it only goes from 4.3 to 3.3~$\mu$s. A log read here is a system call plus building a Python object, not a disk access, because the OS keeps the image in memory. 2Q is slightly slower than LRU per read, even when it saves more reads, likely because it keeps three lists instead of one.
+\end{itemize}
+
+\section{Limitations}
 
 \begin{itemize}
-  \item \textbf{Mixed workload} (feedback 1). It is Zipf reads with a full scan every $K$ reads. The hit rate on the Zipf reads is measured only, since scans push that hot data out of an LRU cache~\cite{arc}. It adds a third part to $H_1$.
-  \item \textbf{Second policy, 2Q}~\cite{twoq} (feedback 1). It is built so that blocks used once cannot push out hot ones. I use the settings the 2Q paper recommends: 25\% for the probation queue and 50\% for the ghost list.
-  \item \textbf{Latency as a metric} (feedback 2). The median and 99th-percentile time per read are chosen to be reported.
-  \item \textbf{13 of the 14 reads use the cache, not all 14.} The checkpoint read stays direct, as the proposal explained.
-  \item \textbf{Assignment tests with the cache on} (status update feedback). They are run in four cache settings before the full runs.
-  \item \textbf{2Q result with its spread across seeds} (status update feedback). The gap is reported with its range over the 5 seeds (Table 2).
+  \item \textbf{Synthetic workloads:} The workloads are Zipf reads and scans, not traces from real users. Only one Zipf skew, $\alpha = 1.0$, is tested.
+  \item \textbf{Small file system:} The data is 8 MB in 256 files. Real file systems and caches are much larger.
+  \item \textbf{No real disk latency:} The OS keeps the image file in memory, so the timings show the cost of a system call and Python work, not a disk access. The OS page cache was not emptied before runs.
+  \item \textbf{Python and one machine:} Timings include Python overhead and come from one Apple M2. The 99th-percentile times are noisy.
+  \item \textbf{Reads only:} The workloads do not write, so the cost of writes with a cache is not measured.
+  \item \textbf{No cleaner:} The class LFS never reuses log space, so the cache never needs invalidation. With a cleaner, cached blocks would have to be dropped when their space is reused, which these results do not cover.
+  \item \textbf{Two policies, fixed settings:} Only LRU and 2Q are tested, with 2Q's recommended settings. Other scan-resistant policies, such as CLOCK-Pro or ARC, are not tested.
 \end{itemize}
-I do not intend to switch to the fallback plan.
 
 % \section{Remaining Work and Risks}
 
 % The full runs, figures and tables are done. \textbf{Dec 11:} submission.
 
-% \textbf{Risks.} Microsecond timings are noisy.
+% \textbf{Risks:} Microsecond timings are noisy.
 
 \section{Use of AI Agents}
 
 I used Claude Code to understand the concepts and for debuging my code mostly.   
 It reviewed the lack of clarity from my readme file and reports, and helped to correct them.  
+
+\section{Conclusion}
+
+A cache was added to the class LFS, and how many log reads it saves was measured. The answer depends on the access pattern. On a skewed workload, LRU at 25\% cache saves about 81\% of log reads. On a looping scan, it gets no data-block hits at all, even with a cache as large as the data. When scans are mixed into a skewed workload, 2Q keeps 9 more points of hits than LRU on the skewed reads, as long as scans are frequent. All three parts of the hypothesis hold in every run. So the LFS assumption that a cache absorbs most reads holds for skewed reads, but not for scans unless the cache policy resists them. Because the OS already keeps the log file in memory, the saved reads make each read only a few microseconds faster.
 
 \begin{thebibliography}{9}\setlength{\itemsep}{0pt}
 \bibitem{lfs} M.~Rosenblum and J.~K.~Ousterhout. The Design and Implementation of a Log-Structured File System. \emph{ACM Transactions on Computer Systems}, 10(1):26--52, 1992.
